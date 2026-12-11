@@ -27,7 +27,7 @@
         "drupal/redis": "^1.1",
         "drupal/search_api": "^1.15",
         "drupal/symfony_mailer_lite": "^2.0",
-        "drupal/upgrade_status": "^4.0",
+        "drupal/upgrade_status": "^5.1",
         "drush/drush": "^13"
     },
     "require-dev": {
