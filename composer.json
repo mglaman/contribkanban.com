@@ -19,8 +19,8 @@
         "php": "^8.3",
         "amazeeio/drupal_integrations": "^0.5",
         "composer/installers": "^1.2 | ^2.0",
-        "drupal/core-composer-scaffold": "^11.4",
-        "drupal/core-recommended": "^11.4",
+        "drupal/core-composer-scaffold": "^11.5",
+        "drupal/core-recommended": "^11.5",
         "drupal/entity": "~1.0",
         "drupal/gin": "^5",
         "drupal/lagoon_logs": "^2.0 || ^3.0",
@@ -31,7 +31,7 @@
         "drush/drush": "^13"
     },
     "require-dev": {
-        "drupal/core-dev": "^11.4",
+        "drupal/core-dev": "^11.5",
         "palantirnet/drupal-rector": "^1"
     },
     "conflict": {
