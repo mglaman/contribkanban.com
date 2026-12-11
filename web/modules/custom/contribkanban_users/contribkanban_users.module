@@ -13,6 +13,7 @@ use Drupal\contribkanban_users\GravatarFieldItemList;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\Field\Plugin\Field\FieldType\StringItem;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use GuzzleHttp\Exception\GuzzleException;
 
 /**
  * Implements hook_entity_base_field_info().
@@ -54,7 +55,18 @@ function contribkanban_users_user_presave(EntityInterface $entity) {
         $api_client = \Drupal::getContainer()->get('drupalorg_client');
         $field_username = $entity->get('drupalorg_username')->first();
         assert($field_username instanceof StringItem);
-        $response = $api_client->get('user.json?name=' . $field_username->get('value')->getValue());
+        try {
+          $response = $api_client->get('user.json?name=' . $field_username->get('value')->getValue());
+        }
+        catch (GuzzleException $e) {
+          // Drupal.org's api-d7 often refuses production's requests, so save
+          // the account without the UID. The next save tries again.
+          \Drupal::logger('contribkanban_users')->warning('Looking up @name on drupal.org failed: @message', [
+            '@name' => $field_username->get('value')->getValue(),
+            '@message' => $e->getMessage(),
+          ]);
+          return;
+        }
         $data = Json::decode($response->getBody()->getContents());
         if (!empty($data['list'])) {
           $entity->get('drupalorg_uid')->setValue($data['list'][0]['uid']);
