@@ -15,11 +15,11 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.8",
-    "@vitejs/plugin-react": "^6.1.2",
-    "jsdom": "^31.0.1",
-    "prettier": "3.9.10",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "@testing-library/user-event": "^14.6.14",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.2.0",
+    "prettier": "3.10.1",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
   }
 }
