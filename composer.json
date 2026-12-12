@@ -22,7 +22,6 @@
         "drupal/core-composer-scaffold": "^11.5",
         "drupal/core-recommended": "^11.5",
         "drupal/entity": "~1.0",
-        "drupal/gin": "^5",
         "drupal/lagoon_logs": "^2.0 || ^3.0",
         "drupal/redis": "^1.1",
         "drupal/search_api": "^1.15",
