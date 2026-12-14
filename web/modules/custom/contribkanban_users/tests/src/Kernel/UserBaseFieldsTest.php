@@ -6,6 +6,9 @@ use Drupal\contribkanban_users\GravatarFieldItemList;
 use Drupal\KernelTests\Core\Entity\EntityKernelTestBase;
 use Drupal\user\Entity\User;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Psr\Http\Message\ResponseInterface;
@@ -118,6 +121,33 @@ class UserBaseFieldsTest extends EntityKernelTestBase {
     $user->save();
 
     $this->assertEquals('12345', $user->get('drupalorg_uid')->value);
+  }
+
+  /**
+   * Tests that saving works when drupal.org refuses the lookup.
+   */
+  public function testPresaveSavesWhenDrupalorgLookupFails(): void {
+    $mock_client = $this->createMock(Client::class);
+    $mock_client->expects($this->once())
+      ->method('get')
+      ->with('user.json?name=mglaman')
+      ->willThrowException(new ClientException(
+        'Client error: 403 Forbidden',
+        new Request('GET', 'user.json?name=mglaman'),
+        new Response(403),
+      ));
+    $this->container->set('drupalorg_client', $mock_client);
+
+    $user = User::create([
+      'name' => 'testuser4',
+      'mail' => 'test4@example.com',
+      'drupalorg_username' => 'mglaman',
+    ]);
+    $user->save();
+
+    $this->assertFalse($user->isNew());
+    $this->assertEquals('mglaman', $user->get('drupalorg_username')->value);
+    $this->assertTrue($user->get('drupalorg_uid')->isEmpty());
   }
 
   /**
