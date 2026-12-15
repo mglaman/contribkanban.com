@@ -28,6 +28,21 @@ const STATE_TO_STATUS = {
   tobeported: "15",
 };
 
+// GitLab `why::` values, which say why a work item closed, to Drupal.org's
+// closed statuses. A closed work item without one counts as fixed.
+const WHY_TO_STATUS = {
+  duplicate: "3",
+  wontfix: "5",
+  worksasdesigned: "6",
+  outdated: "17",
+  cannotreproduce: "18",
+  needsinfo: "18",
+};
+
+// How long a closed work item stays in Fixed, like Drupal.org, which closes
+// Fixed issues after two weeks.
+const FIXED_DAYS = 14;
+
 const CATEGORY_TO_ID = {
   bug: "1",
   task: "2",
@@ -69,18 +84,20 @@ export function scopedLabelValue(labels, scope) {
 /**
  * Maps a work item's state to a Drupal.org issue status ID.
  *
- * A closed work item is closed whatever its `state::` label says, and counts
- * as Closed (fixed) unless the label says Fixed.
+ * A closed work item is closed whatever its `state::` label says. It counts
+ * as Fixed unless a `why::` label says it closed for another reason, like
+ * `why::duplicate`. Boards only load recently closed work items, or the ones
+ * in a milestone, so Fixed doesn't fill with a project's whole history.
  *
  * @param {object} workItem A work item from the REST issues API.
  * @returns {string}
  */
 function issueStatus(workItem) {
-  const status = STATE_TO_STATUS[scopedLabelValue(workItem.labels, "state")];
   if (workItem.state === "closed") {
-    return status === "2" ? "2" : "7";
+    const why = scopedLabelValue(workItem.labels, "why");
+    return why ? (WHY_TO_STATUS[why] ?? "5") : "2";
   }
-  return status ?? "1";
+  return STATE_TO_STATUS[scopedLabelValue(workItem.labels, "state")] ?? "1";
 }
 
 /**
@@ -150,11 +167,14 @@ async function fetchPage(url, page, signal, token) {
  * @param {(issues: object[]) => void} onPage Called with the issues loaded so far.
  * @param {AbortSignal} [signal]
  * @param {string} [token] A GitLab token to send, for a viewer's own requests.
+ * @param {(workItem: object) => boolean} [keep] Which work items to keep, from
+ *   the REST issues API's fields.
  * @returns {Promise<void>}
  */
-async function fetchAllPages(url, onPage, signal, token) {
+async function fetchAllPages(url, onPage, signal, token, keep = () => true) {
+  const toIssues = (workItems) => workItems.filter(keep).map(toDrupalOrgIssue);
   const first = await fetchPage(url, 1, signal, token);
-  const firstItems = (await first.json()).map(toDrupalOrgIssue);
+  const firstItems = toIssues(await first.json());
   onPage(firstItems);
 
   // GitLab omits the header past 10,000 results, far beyond MAX_PAGES.
@@ -166,7 +186,7 @@ async function fetchAllPages(url, onPage, signal, token) {
   for (let page = 2; page <= totalPages; page++) {
     pages.push(fetchPage(url, page, signal, token).then((res) => res.json()));
   }
-  const rest = (await Promise.all(pages)).flat().map(toDrupalOrgIssue);
+  const rest = toIssues((await Promise.all(pages)).flat());
   onPage(firstItems.concat(rest));
 }
 
@@ -186,6 +206,82 @@ export function fetchOpenWorkItems(fullPath, onPage, signal, token) {
     signal,
     token
   );
+}
+
+/**
+ * Fetches the work items in a project that closed in the last two weeks.
+ *
+ * The REST API can't filter by when a work item closed, so this asks for the
+ * ones updated since then and checks `closed_at`.
+ *
+ * @param {string} fullPath The GitLab project path, like `project/tool`.
+ * @param {(issues: object[]) => void} onPage Called with the issues loaded so far.
+ * @param {AbortSignal} [signal]
+ * @param {Date} [now]
+ * @returns {Promise<void>}
+ */
+export function fetchRecentlyClosedWorkItems(fullPath, onPage, signal, now = new Date()) {
+  const since = new Date(now.getTime() - FIXED_DAYS * 24 * 60 * 60 * 1000);
+  const params = new URLSearchParams({ state: "closed", updated_after: since.toISOString(), per_page: "100" });
+  return fetchAllPages(
+    `${GITLAB_API_URL}/projects/${encodeURIComponent(fullPath)}/issues?${params}`,
+    onPage,
+    signal,
+    undefined,
+    (workItem) => workItem.closed_at && new Date(workItem.closed_at) >= since
+  );
+}
+
+/**
+ * Fetches every closed work item in a project's milestone.
+ *
+ * @param {string} fullPath The GitLab project path, like `project/tool`.
+ * @param {string} milestone The milestone's title.
+ * @param {(issues: object[]) => void} onPage Called with the issues loaded so far.
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
+export function fetchMilestoneClosedWorkItems(fullPath, milestone, onPage, signal) {
+  const params = new URLSearchParams({ state: "closed", milestone, per_page: "100" });
+  return fetchAllPages(`${GITLAB_API_URL}/projects/${encodeURIComponent(fullPath)}/issues?${params}`, onPage, signal);
+}
+
+/**
+ * Fetches a project board's work items: every open one, and the ones that
+ * closed in the last two weeks.
+ *
+ * @param {string} fullPath The GitLab project path, like `project/tool`.
+ * @param {(issues: object[]) => void} onPage Called with the issues loaded so far.
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
+export async function fetchProjectBoardWorkItems(fullPath, onPage, signal) {
+  let open = [];
+  let closed = [];
+  const publish = () => onPage(open.concat(closed));
+  await Promise.all([
+    fetchOpenWorkItems(
+      fullPath,
+      (issues) => {
+        open = issues;
+        publish();
+      },
+      signal
+    ),
+    // The open work items are the board, so it still loads without these.
+    fetchRecentlyClosedWorkItems(
+      fullPath,
+      (issues) => {
+        closed = issues;
+        publish();
+      },
+      signal
+    ).catch((error) => {
+      if (signal?.aborted) {
+        throw error;
+      }
+    }),
+  ]);
 }
 
 /**

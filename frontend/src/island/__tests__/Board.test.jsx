@@ -166,13 +166,15 @@ describe("Board", () => {
     expect(await within(column("Active")).findByText("Work item 1")).toBeInTheDocument();
     expect(within(column("Active")).getByText("Work item 3")).toBeInTheDocument();
     expect(within(column("Needs review")).getByText("Work item 2")).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // One request for open work items and one for recently closed ones.
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.map(([url]) => new URL(url).searchParams.get("state")).sort()).toEqual(["closed", "opened"]);
     expect(fetch.mock.calls[0][0]).toContain("/projects/project%2Fcanvas/issues");
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Type" }), "bug");
     expect(screen.queryByText("Work item 3")).not.toBeInTheDocument();
     expect(within(column("Active")).getByText("1")).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("loads an issue collection in chunks and sorts it into lists by status", async () => {
@@ -677,6 +679,46 @@ describe("Board", () => {
       expect(within(column("Active")).queryByText("GitLab 4")).not.toBeInTheDocument();
       expect(within(column("Needs review")).getByText("GitLab 3")).toBeInTheDocument();
       expect(window.location.search).toBe("?milestone=1.9.0");
+    });
+
+    it("shows everything closed in the milestone as Fixed, however long ago", async () => {
+      const fixed = { title: "Fixed", tone: "fixed", statuses: ["2"], projects: [], tags: [], versions: [], component: null };
+      const closed = (iid, closedAt, milestone, labels = []) => ({
+        ...workItem(iid, "fixed", milestone),
+        labels: [`state::fixed`, ...labels],
+        state: "closed",
+        closed_at: closedAt,
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url) => {
+          const params = new URL(url).searchParams;
+          if (params.get("state") === "opened") {
+            return Promise.resolve(jsonResponse([workItem(1, "active", "1.9.0")]));
+          }
+          if (params.get("milestone") === "1.9.0") {
+            return Promise.resolve(
+              jsonResponse([
+                closed(2, "2026-01-05T10:00:00Z", "1.9.0"),
+                closed(3, "2026-01-06T10:00:00Z", "1.9.0", ["why::duplicate"]),
+              ])
+            );
+          }
+          // Recently closed.
+          return Promise.resolve(jsonResponse([closed(4, new Date().toISOString(), "1.10.0")]));
+        })
+      );
+      render(<Board config={{ ...config, lists: [...LISTS, fixed] }} filtersSlot={null} />);
+
+      expect(await within(column("Fixed")).findByText("GitLab 4")).toBeInTheDocument();
+      expect(within(column("Fixed")).queryByText("GitLab 2")).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Milestone" }), "1.9.0");
+
+      expect(await within(column("Fixed")).findByText("GitLab 2")).toBeInTheDocument();
+      expect(within(column("Fixed")).queryByText("GitLab 3")).not.toBeInTheDocument();
+      expect(within(column("Fixed")).queryByText("GitLab 4")).not.toBeInTheDocument();
+      expect(within(column("Active")).getByText("GitLab 1")).toBeInTheDocument();
     });
 
     it("isn't offered when no work item has a milestone", async () => {

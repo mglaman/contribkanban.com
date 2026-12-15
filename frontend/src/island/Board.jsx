@@ -5,7 +5,13 @@ import EmbedButton, { embedCode } from "./EmbedButton";
 import Filters, { byName } from "./Filters";
 import { fetchIssuesByNid, fetchListIssues, fetchProjectNid } from "./drupalorg";
 import { filterIds, issueProject, matchesText, readFilters, writeFilters } from "./filters";
-import { fetchLabeledWorkItems, fetchOpenWorkItems, fetchWorkItemsByIid, filterIssues } from "./gitlab";
+import {
+  fetchLabeledWorkItems,
+  fetchMilestoneClosedWorkItems,
+  fetchProjectBoardWorkItems,
+  fetchWorkItemsByIid,
+  filterIssues,
+} from "./gitlab";
 
 const LOADING = { state: "loading", issues: [], total: 0, partial: false };
 const EMPTY = { ...LOADING, state: "ok" };
@@ -101,10 +107,10 @@ function DrupalOrgColumn({ list, category, priority, text }) {
 }
 
 /**
- * Loads every open work item from GitLab once.
+ * Loads work items from GitLab once.
  *
- * @param {Function} load fetchOpenWorkItems, fetchLabeledWorkItems, or
- *   fetchProjectsWorkItems.
+ * @param {Function} load fetchProjectBoardWorkItems, fetchOpenWorkItems,
+ *   fetchLabeledWorkItems, fetchProjectsWorkItems, or a milestone's loader.
  * @param {string|string[]} source The project path, label, or project paths to load.
  * @returns {{state: string, issues: object[], partial: boolean}}
  */
@@ -127,6 +133,37 @@ export function useWorkItems(load, source) {
     return () => controller.abort();
   }, [load, source]);
   return result;
+}
+
+/**
+ * Adds every closed work item in the milestone filter's milestone.
+ *
+ * A project board only loads work items that closed in the last two weeks,
+ * so this shows everything done in a milestone, however long ago.
+ *
+ * @param {{state: string, issues: object[], partial: boolean}} workItems The
+ *   board's work items.
+ * @param {string|null} project The GitLab project path.
+ * @param {string|null} milestone The milestone's title.
+ * @returns {{state: string, issues: object[], partial: boolean}}
+ */
+export function useMilestoneWorkItems(workItems, project, milestone) {
+  const load = useCallback(
+    (title, onPage, signal) => fetchMilestoneClosedWorkItems(project, title, onPage, signal),
+    [project]
+  );
+  const closed = useWorkItems(load, project && milestone ? milestone : null);
+  return useMemo(() => {
+    if (!project || !milestone) {
+      return workItems;
+    }
+    // The board's recently closed work items can be in the milestone too.
+    const nids = new Set(workItems.issues.map((issue) => issue.nid));
+    const issues = workItems.issues.concat(closed.issues.filter((issue) => !nids.has(issue.nid)));
+    const states = [workItems.state, closed.state];
+    const state = states.includes("error") ? "error" : states.includes("loading") ? "loading" : "ok";
+    return { ...workItems, state, issues };
+  }, [workItems, closed, project, milestone]);
 }
 
 /**
@@ -427,7 +464,8 @@ function Board({ config, filtersSlot, rouletteLink = null, embed = false, embedS
     return { ...read, project: showProject ? read.project : null, milestone: gitlabProject ? read.milestone : null };
   });
   const projects = useProjects(config.projectNames);
-  const workItems = useWorkItems(fetchOpenWorkItems, gitlabProject);
+  const boardWorkItems = useWorkItems(fetchProjectBoardWorkItems, gitlabProject);
+  const workItems = useMilestoneWorkItems(boardWorkItems, gitlabProject, filters.milestone);
   const milestones = useMemo(
     () =>
       [...new Set(workItems.issues.map((issue) => issue.milestone).filter(Boolean))].sort(byName),
