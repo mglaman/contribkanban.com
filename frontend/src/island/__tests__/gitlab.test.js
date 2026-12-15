@@ -4,6 +4,9 @@ import {
   toDrupalOrgIssue,
   filterIssues,
   fetchOpenWorkItems,
+  fetchRecentlyClosedWorkItems,
+  fetchMilestoneClosedWorkItems,
+  fetchProjectBoardWorkItems,
   fetchLabeledWorkItems,
   fetchProjectsWorkItems,
   fetchMyProjects,
@@ -85,11 +88,25 @@ describe("toDrupalOrgIssue", () => {
 });
 
 describe("closed work items", () => {
-  it("count as Closed (fixed), or Fixed when labeled", () => {
-    const closed = (labels) => toDrupalOrgIssue({ ...makeWorkItem(1, labels), state: "closed" });
-    expect(closed(["state::needsReview"]).field_issue_status).toBe("7");
-    expect(closed([]).field_issue_status).toBe("7");
+  const closed = (labels) => toDrupalOrgIssue({ ...makeWorkItem(1, labels), state: "closed" });
+
+  it("count as Fixed whatever their state label says", () => {
+    expect(closed(["state::needsReview"]).field_issue_status).toBe("2");
+    expect(closed(["state::closed"]).field_issue_status).toBe("2");
+    expect(closed([]).field_issue_status).toBe("2");
     expect(closed(["state::fixed"]).field_issue_status).toBe("2");
+  });
+
+  it.each([
+    ["why::duplicate", "3"],
+    ["why::wontFix", "5"],
+    ["why::worksAsDesigned", "6"],
+    ["why::outdated", "17"],
+    ["why::cannotReproduce", "18"],
+    ["why::needsInfo", "18"],
+    ["why::somethingNew", "5"],
+  ])("count as closed for another reason with %s", (label, status) => {
+    expect(closed(["state::closed", label]).field_issue_status).toBe(status);
   });
 });
 
@@ -164,6 +181,74 @@ describe("fetchOpenWorkItems", () => {
     await expect(fetchOpenWorkItems("project/nope", vi.fn())).rejects.toThrow(
       "404"
     );
+  });
+});
+
+describe("closed work item loaders", () => {
+  const now = new Date("2026-12-15T12:00:00Z");
+  const closedOn = (iid, closedAt, labels = []) => ({ ...makeWorkItem(iid, labels), state: "closed", closed_at: closedAt });
+  let fetchMock;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps work items that closed in the last two weeks", async () => {
+    fetchMock.mockResolvedValueOnce(
+      makePage([closedOn(1, "2026-12-14T09:00:00Z"), closedOn(2, "2026-11-20T09:00:00Z")])
+    );
+    const onPage = vi.fn();
+
+    await fetchRecentlyClosedWorkItems("project/tool", onPage, undefined, now);
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://git.drupalcode.org/api/v4/projects/project%2Ftool/issues?state=closed&updated_after=2026-12-01T12%3A00%3A00.000Z&per_page=100&page=1"
+    );
+    expect(onPage.mock.calls[0][0].map((i) => [i.nid, i.field_issue_status])).toEqual([["1", "2"]]);
+  });
+
+  it("loads every closed work item in a milestone", async () => {
+    fetchMock.mockResolvedValueOnce(makePage([closedOn(1, "2026-01-01T09:00:00Z")]));
+    const onPage = vi.fn();
+
+    await fetchMilestoneClosedWorkItems("project/tool", "1.0.0-rc1", onPage);
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://git.drupalcode.org/api/v4/projects/project%2Ftool/issues?state=closed&milestone=1.0.0-rc1&per_page=100&page=1"
+    );
+    expect(onPage.mock.calls[0][0].map((i) => i.nid)).toEqual(["1"]);
+  });
+
+  it("loads a project board's open and recently closed work items", async () => {
+    fetchMock.mockImplementation((url) =>
+      Promise.resolve(
+        makePage(url.includes("state=opened") ? [makeWorkItem(1, ["state::active"])] : [closedOn(2, new Date().toISOString())])
+      )
+    );
+    const onPage = vi.fn();
+
+    await fetchProjectBoardWorkItems("project/tool", onPage);
+
+    expect(onPage.mock.lastCall[0].map((i) => [i.nid, i.field_issue_status]).sort()).toEqual([
+      ["1", "1"],
+      ["2", "2"],
+    ]);
+  });
+
+  it("still loads a project board's open work items when the closed ones fail", async () => {
+    fetchMock.mockImplementation((url) =>
+      Promise.resolve(url.includes("state=opened") ? makePage([makeWorkItem(1, [])]) : { ok: false, status: 500 })
+    );
+    const onPage = vi.fn();
+
+    await fetchProjectBoardWorkItems("project/tool", onPage);
+
+    expect(onPage.mock.lastCall[0].map((i) => i.nid)).toEqual(["1"]);
   });
 });
 
